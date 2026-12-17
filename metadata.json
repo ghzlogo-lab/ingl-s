@@ -1,0 +1,6 @@
+{
+  "name": "Lexicon Studio — Portal do Professor de Inglês",
+  "description": "Plataforma privada do professor de inglês para organizar aulas em 6 níveis, criar exercícios com resoluções detalhadas e conectar via API com o site público do curso.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
