@@ -27,7 +27,6 @@ import {
 import { VideoLessonPlayer } from './VideoLessonPlayer';
 
 interface LessonEditorProps {
-  authToken: string;
   levels: LevelInfo[];
   existingLesson: Lesson | null;
   defaultLevelId: LevelId;
@@ -56,7 +55,6 @@ function makeId(prefix: string): string {
 }
 
 export function LessonEditor({
-  authToken,
   levels,
   existingLesson,
   defaultLevelId,
@@ -139,7 +137,7 @@ export function LessonEditor({
     setError(null);
     setUploadingVideo(true);
     try {
-      const res = await uploadLessonVideo(authToken, file);
+      const res = await uploadLessonVideo(file);
       setVideoUrl(res.videoUrl);
     } catch (err) {
       setError(

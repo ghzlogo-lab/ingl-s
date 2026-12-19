@@ -5,15 +5,9 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
-  hashPin,
-  issueSessionToken,
-  revokeSessionToken,
   validateSafeWebhookUrl,
   verifyPlaintextConstantTime,
-  verifyScryptPin,
-  verifySessionToken,
 } from './server/security.ts';
-import type { SessionPayload } from './server/security.ts';
 import {
   isValidLevelId,
   mutateDb,
@@ -39,68 +33,12 @@ const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
-interface AuthenticatedRequest extends Request {
-  teacherSession?: SessionPayload;
-}
-
 const VALID_EXERCISE_TYPES = new Set<ExerciseType>([
   'multiple_choice',
   'fill_blank',
   'translation',
   'open_response',
 ]);
-
-// Simple in-memory rate limiter for PIN login/claim attempts
-const authAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function checkAuthRateLimit(req: Request, res: Response, next: NextFunction): void {
-  const ip = req.ip || 'unknown';
-  const now = Date.now();
-  const windowMs = 5 * 60 * 1000;
-  const maxAttempts = 12;
-
-  const entry = authAttempts.get(ip);
-  if (!entry || now > entry.resetAt) {
-    authAttempts.set(ip, { count: 1, resetAt: now + windowMs });
-    next();
-    return;
-  }
-
-  if (entry.count >= maxAttempts) {
-    res.status(429).json({
-      error: 'Muitas tentativas de PIN. Aguarde alguns minutos antes de tentar novamente.',
-    });
-    return;
-  }
-
-  entry.count += 1;
-  next();
-}
-
-function getEnvPin(): string | null {
-  const val = process.env.TEACHER_PIN?.trim();
-  return val && val.length > 0 ? val : null;
-}
-
-function requireTeacherAuth(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): void {
-  const authHeader = req.header('Authorization') || '';
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader);
-  if (!match) {
-    res.status(401).json({ error: 'Sessão não autenticada. Insira o PIN do professor.' });
-    return;
-  }
-  const session = verifySessionToken(match[1].trim());
-  if (!session) {
-    res.status(401).json({ error: 'Sessão expirada ou inválida. Insira o PIN novamente.' });
-    return;
-  }
-  req.teacherSession = session;
-  next();
-}
 
 function clampString(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
@@ -290,156 +228,20 @@ async function dispatchWebhookSync(
 }
 
 // ============================================================================
-// AUTHENTICATION ROUTES (No wildcard CORS)
+// TEACHER ROUTES (/api/teacher/*)
 // ============================================================================
 
-app.get('/api/auth/status', (_req, res) => {
-  const envPin = getEnvPin();
-  if (envPin) {
-    res.json({ configured: true, source: 'env' });
-    return;
-  }
-  const db = readDb();
-  if (db.auth.pinHash) {
-    res.json({ configured: true, source: 'claimed' });
-    return;
-  }
-  res.json({ configured: false, source: 'unconfigured' });
-});
-
-app.post('/api/auth/claim-pin', checkAuthRateLimit, async (req, res) => {
-  if (getEnvPin()) {
-    res.status(409).json({
-      error: 'O PIN já está configurado via variável de ambiente do servidor.',
-    });
-    return;
-  }
-
-  const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
-  if (pin.length < 6 || pin.length > 128) {
-    res.status(400).json({
-      error: 'O PIN deve ter entre 6 e 128 caracteres.',
-    });
-    return;
-  }
-
-  try {
-    const claimed = await mutateDb((draft) => {
-      if (draft.auth.pinHash) {
-        return false;
-      }
-      draft.auth.pinHash = hashPin(pin);
-      draft.auth.claimedAt = new Date().toISOString();
-      return true;
-    });
-
-    if (!claimed) {
-      res.status(409).json({
-        error: 'O PIN do professor já foi configurado anteriormente.',
-      });
-      return;
-    }
-
-    const session = issueSessionToken();
-    res.status(201).json(session);
-  } catch {
-    res.status(500).json({ error: 'Não foi possível salvar o PIN.' });
-  }
-});
-
-app.post('/api/auth/login', checkAuthRateLimit, (req, res) => {
-  const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
-  if (!pin || pin.length > 128) {
-    res.status(400).json({ error: 'Informe o PIN de acesso.' });
-    return;
-  }
-
-  const envPin = getEnvPin();
-  if (envPin) {
-    if (!verifyPlaintextConstantTime(pin, envPin)) {
-      res.status(401).json({ error: 'PIN incorreto. Verifique e tente novamente.' });
-      return;
-    }
-    res.json(issueSessionToken());
-    return;
-  }
-
-  const db = readDb();
-  if (!db.auth.pinHash) {
-    res.status(400).json({ error: 'PIN inicial ainda não configurado.' });
-    return;
-  }
-
-  if (!verifyScryptPin(pin, db.auth.pinHash)) {
-    res.status(401).json({ error: 'PIN incorreto. Verifique e tente novamente.' });
-    return;
-  }
-
-  res.json(issueSessionToken());
-});
-
-app.post('/api/auth/logout', requireTeacherAuth, (req: AuthenticatedRequest, res) => {
-  if (req.teacherSession) {
-    revokeSessionToken(req.teacherSession.jti);
-  }
-  res.json({ ok: true });
-});
-
-app.post(
-  '/api/auth/change-pin',
-  requireTeacherAuth,
-  checkAuthRateLimit,
-  async (req, res) => {
-    if (getEnvPin()) {
-      res.status(400).json({
-        error:
-          'O PIN é gerenciado pela variável TEACHER_PIN nas configurações do ambiente.',
-      });
-      return;
-    }
-
-    const currentPin =
-      typeof req.body?.currentPin === 'string' ? req.body.currentPin : '';
-    const newPin = typeof req.body?.newPin === 'string' ? req.body.newPin : '';
-
-    if (newPin.length < 6 || newPin.length > 128) {
-      res.status(400).json({
-        error: 'O novo PIN deve ter entre 6 e 128 caracteres.',
-      });
-      return;
-    }
-
-    const db = readDb();
-    if (!db.auth.pinHash || !verifyScryptPin(currentPin, db.auth.pinHash)) {
-      res.status(401).json({ error: 'O PIN atual informado está incorreto.' });
-      return;
-    }
-
-    await mutateDb((draft) => {
-      draft.auth.pinHash = hashPin(newPin);
-      draft.auth.claimedAt = new Date().toISOString();
-    });
-
-    res.json({ ok: true });
-  }
-);
-
-// ============================================================================
-// TEACHER PROTECTED ROUTES (/api/teacher/*)
-// ============================================================================
-
-app.get('/api/teacher/workspace', requireTeacherAuth, (_req, res) => {
+app.get('/api/teacher/workspace', (_req, res) => {
   const db = readDb();
   res.json({
     levels: db.levels,
     lessons: sanitizeLessonSort(db.lessons),
     integration: db.integration,
     syncLogs: db.syncLogs,
-    authSource: getEnvPin() ? 'env' : 'claimed',
   });
 });
 
-app.put('/api/teacher/levels/:id', requireTeacherAuth, async (req, res) => {
+app.put('/api/teacher/levels/:id', async (req, res) => {
   const rawId = Number(req.params.id);
   if (!isValidLevelId(rawId)) {
     res.status(400).json({ error: 'Nível inválido. Deve estar entre 1 e 6.' });
@@ -469,7 +271,7 @@ app.put('/api/teacher/levels/:id', requireTeacherAuth, async (req, res) => {
   res.json({ level: updated });
 });
 
-app.post('/api/teacher/lessons', requireTeacherAuth, async (req, res) => {
+app.post('/api/teacher/lessons', async (req, res) => {
   const rawLevelId = Number(req.body?.levelId);
   if (!isValidLevelId(rawLevelId)) {
     res.status(400).json({ error: 'Selecione um nível válido de 1 a 6.' });
@@ -538,7 +340,7 @@ app.post('/api/teacher/lessons', requireTeacherAuth, async (req, res) => {
   res.status(201).json({ lesson: created, syncLog });
 });
 
-app.put('/api/teacher/lessons/:id', requireTeacherAuth, async (req, res) => {
+app.put('/api/teacher/lessons/:id', async (req, res) => {
   const id = clampString(req.params.id, 80);
   if (!id) {
     res.status(400).json({ error: 'ID da aula inválido.' });
@@ -611,7 +413,7 @@ app.put('/api/teacher/lessons/:id', requireTeacherAuth, async (req, res) => {
   res.json({ lesson: updated, syncLog });
 });
 
-app.delete('/api/teacher/lessons/:id', requireTeacherAuth, async (req, res) => {
+app.delete('/api/teacher/lessons/:id', async (req, res) => {
   const id = clampString(req.params.id, 80);
   const removed = await mutateDb((draft) => {
     const idx = draft.lessons.findIndex((l) => l.id === id);
@@ -652,7 +454,6 @@ const VIDEO_EXT_TO_MIME: Record<string, string> = {
 
 app.post(
   '/api/teacher/upload-video',
-  requireTeacherAuth,
   express.raw({ type: '*/*', limit: '150mb' }),
   (req, res) => {
     const contentType = (req.header('Content-Type') || '').split(';')[0].trim().toLowerCase();
@@ -738,7 +539,7 @@ app.get('/api/media/:filename', (req, res) => {
   fs.createReadStream(resolvedPath).pipe(res);
 });
 
-app.put('/api/teacher/integration', requireTeacherAuth, async (req, res) => {
+app.put('/api/teacher/integration', async (req, res) => {
   const webhookUrl = clampString(req.body?.webhookUrl, 500);
   if (webhookUrl) {
     const check = await validateSafeWebhookUrl(webhookUrl);
@@ -770,7 +571,6 @@ app.put('/api/teacher/integration', requireTeacherAuth, async (req, res) => {
 
 app.post(
   '/api/teacher/integration/regenerate-key',
-  requireTeacherAuth,
   async (_req, res) => {
     const newKey = `lex_${crypto.randomBytes(18).toString('hex')}`;
     const updated = await mutateDb((draft) => {
@@ -781,7 +581,7 @@ app.post(
   }
 );
 
-app.post('/api/teacher/integration/sync', requireTeacherAuth, async (_req, res) => {
+app.post('/api/teacher/integration/sync', async (_req, res) => {
   const db = readDb();
   if (!db.integration.webhookUrl.trim()) {
     res.status(400).json({

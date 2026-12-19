@@ -1,43 +1,30 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   Copy,
-  KeyRound,
   RefreshCw,
 } from 'lucide-react';
 import type { IntegrationConfig } from '../types';
 
 interface ApiIntegrationPanelProps {
   integration: IntegrationConfig;
-  authSource: 'env' | 'claimed';
   onSaveConfig: (
     config: Omit<IntegrationConfig, 'publicApiKey'>
   ) => Promise<void>;
   onRegenerateKey: () => Promise<void>;
-  onChangePin: (currentPin: string, newPin: string) => Promise<void>;
 }
 
 export function ApiIntegrationPanel({
   integration,
-  authSource,
   onSaveConfig,
   onRegenerateKey,
-  onChangePin,
 }: ApiIntegrationPanelProps) {
   const [copied, setCopied] = useState(false);
   const [regenLoading, setRegenLoading] = useState(false);
   const [togglingKey, setTogglingKey] = useState(false);
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-
-  const [currentPin, setCurrentPin] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [pinSaving, setPinSaving] = useState(false);
-  const [pinMessage, setPinMessage] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
@@ -87,29 +74,6 @@ export function ApiIntegrationPanel({
       });
     } finally {
       setRegenLoading(false);
-    }
-  }
-
-  async function handleChangePinSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setPinMessage(null);
-    if (newPin.length < 6) {
-      setPinMessage({ type: 'error', text: 'Mínimo 6 caracteres.' });
-      return;
-    }
-    setPinSaving(true);
-    try {
-      await onChangePin(currentPin, newPin);
-      setCurrentPin('');
-      setNewPin('');
-      setPinMessage({ type: 'success', text: 'PIN alterado.' });
-    } catch (err) {
-      setPinMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao alterar PIN.',
-      });
-    } finally {
-      setPinSaving(false);
     }
   }
 
@@ -196,56 +160,6 @@ export function ApiIntegrationPanel({
           </label>
         </div>
       </section>
-
-      {authSource === 'claimed' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
-          <h2 className="font-display text-lg font-semibold text-slate-900">
-            Alterar PIN
-          </h2>
-
-          <form onSubmit={handleChangePinSubmit} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="password"
-                value={currentPin}
-                onChange={(e) => setCurrentPin(e.target.value)}
-                placeholder="PIN atual"
-                required
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 py-2 text-base sm:text-sm"
-              />
-              <input
-                type="password"
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value)}
-                placeholder="Novo PIN"
-                required
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 py-2 text-base sm:text-sm"
-              />
-            </div>
-
-            {pinMessage && (
-              <p
-                className={`text-xs font-medium ${
-                  pinMessage.type === 'success'
-                    ? 'text-emerald-700'
-                    : 'text-red-700'
-                }`}
-              >
-                {pinMessage.text}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={pinSaving}
-              className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{pinSaving ? 'Salvando...' : 'Alterar PIN'}</span>
-            </button>
-          </form>
-        </section>
-      )}
     </div>
   );
 }

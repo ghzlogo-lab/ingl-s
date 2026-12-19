@@ -6,7 +6,6 @@ import {
   Edit3,
   FileEdit,
   Globe,
-  Lock,
   Plus,
   Search,
   Trash2,
@@ -27,7 +26,6 @@ interface LessonsWorkspaceProps {
     levelId: LevelId,
     payload: { name: string; description: string }
   ) => Promise<void>;
-  onLockSession: () => void;
 }
 
 type StatusFilter = 'all' | 'published' | 'draft';
@@ -41,7 +39,6 @@ export function LessonsWorkspace({
   onCreateLessonInLevel,
   onTogglePublish,
   onDeleteLesson,
-  onLockSession,
 }: LessonsWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -123,14 +120,6 @@ export function LessonsWorkspace({
         <h1 className="font-display text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
           {activeLevelInfo ? activeLevelInfo.name : 'Aulas'}
         </h1>
-        <button
-          type="button"
-          onClick={onLockSession}
-          className="hidden md:inline-flex items-center gap-1.5 min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-        >
-          <Lock className="w-4 h-4 text-slate-500" />
-          <span>Bloquear</span>
-        </button>
       </div>
 
       {/* 6-Level Horizontal Touch Scroller */}

@@ -1,4 +1,4 @@
-import { Lock, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 export type WorkspaceTab = 'lessons' | 'editor' | 'api';
 
@@ -6,14 +6,12 @@ interface TopBarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
   onNewLesson: () => void;
-  onLockSession: () => void;
 }
 
 export function TopBar({
   activeTab,
   onSelectTab,
   onNewLesson,
-  onLockSession,
 }: TopBarProps) {
   return (
     <header className="md:sticky md:top-0 z-30 border-b border-slate-200 bg-white">
@@ -25,14 +23,6 @@ export function TopBar({
           className="font-display text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
         >
           Lexicon Studio
-        </button>
-        <button
-          type="button"
-          onClick={onLockSession}
-          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 active:scale-[0.97] transition-all whitespace-nowrap shrink-0"
-        >
-          <Lock className="w-4 h-4 text-slate-500" />
-          <span>Bloquear</span>
         </button>
       </div>
 

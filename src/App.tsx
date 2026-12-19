@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  changeTeacherPin,
   createLesson,
   deleteLesson,
-  fetchAuthStatus,
   fetchWorkspace,
-  logoutTeacher,
   regeneratePublicApiKey,
   saveIntegrationConfig,
   updateLesson,
@@ -15,10 +12,8 @@ import { ApiIntegrationPanel } from './components/ApiIntegrationPanel';
 import { LessonEditor } from './components/LessonEditor';
 import { LessonsWorkspace } from './components/LessonsWorkspace';
 import { MobileBottomBar } from './components/MobileBottomBar';
-import { PinLockScreen } from './components/PinLockScreen';
 import { TopBar, type WorkspaceTab } from './components/TopBar';
 import type {
-  AuthStatus,
   IntegrationConfig,
   Lesson,
   LevelId,
@@ -26,15 +21,12 @@ import type {
 } from './types';
 
 export default function App() {
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [levels, setLevels] = useState<LevelInfo[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [integration, setIntegration] = useState<IntegrationConfig | null>(null);
-  const [authSource, setAuthSource] = useState<'env' | 'claimed'>('claimed');
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('lessons');
   const [selectedLevel, setSelectedLevel] = useState<LevelId | 'all'>('all');
@@ -42,61 +34,32 @@ export default function App() {
   const [editorDefaultLevel, setEditorDefaultLevel] = useState<LevelId>(1);
   const [toast, setToast] = useState<string | null>(null);
 
-  const loadAuthStatus = useCallback(async () => {
-    try {
-      const status = await fetchAuthStatus();
-      setAuthStatus(status);
-    } catch {
-      setAuthStatus({ configured: true, source: 'claimed' });
-    }
-  }, []);
-
-  useEffect(() => {
-    loadAuthStatus();
-  }, [loadAuthStatus]);
-
-  const loadWorkspaceData = useCallback(async (activeToken: string) => {
+  const loadWorkspaceData = useCallback(async () => {
     setLoadingWorkspace(true);
     setLoadError(null);
     try {
-      const data = await fetchWorkspace(activeToken);
+      const data = await fetchWorkspace();
       setLevels(data.levels);
       setLessons(data.lessons);
       setIntegration(data.integration);
-      setAuthSource(data.authSource);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Falha ao carregar dados do portal.';
       setLoadError(message);
-      if (message.toLowerCase().includes('sessão')) {
-        setToken(null);
-      }
     } finally {
       setLoadingWorkspace(false);
     }
   }, []);
 
   useEffect(() => {
-    if (token) {
-      loadWorkspaceData(token);
-    }
-  }, [token, loadWorkspaceData]);
+    loadWorkspaceData();
+  }, [loadWorkspaceData]);
 
   function showToast(message: string) {
     setToast(message);
     setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
-  }
-
-  async function handleLockSession() {
-    if (token) {
-      await logoutTeacher(token);
-    }
-    setToken(null);
-    setEditingLesson(null);
-    setActiveTab('lessons');
-    loadAuthStatus();
   }
 
   function handleStartNewLesson(levelOverride?: LevelId) {
@@ -124,9 +87,8 @@ export default function App() {
     payload: Omit<Lesson, 'id' | 'createdAt' | 'updatedAt'>,
     existingId: string | null
   ) {
-    if (!token) return;
     if (existingId) {
-      const res = await updateLesson(token, existingId, payload);
+      const res = await updateLesson(existingId, payload);
       setLessons((prev) =>
         prev
           .map((l) => (l.id === existingId ? res.lesson : l))
@@ -138,7 +100,7 @@ export default function App() {
       );
       showToast('Aula atualizada e disponibilizada na API.');
     } else {
-      const res = await createLesson(token, payload);
+      const res = await createLesson(payload);
       setLessons((prev) =>
         [...prev, res.lesson].sort((a, b) =>
           a.levelId !== b.levelId
@@ -154,8 +116,7 @@ export default function App() {
   }
 
   async function handleTogglePublish(lesson: Lesson) {
-    if (!token) return;
-    const res = await updateLesson(token, lesson.id, {
+    const res = await updateLesson(lesson.id, {
       levelId: lesson.levelId,
       lessonNumber: lesson.lessonNumber,
       category: lesson.category || 'Gramática',
@@ -178,9 +139,7 @@ export default function App() {
   }
 
   async function handleDeleteLesson(id: string) {
-    if (!token) return;
-    const res = await deleteLesson(token, id);
-    void res;
+    await deleteLesson(id);
     setLessons((prev) => prev.filter((l) => l.id !== id));
     showToast('Aula removida.');
   }
@@ -189,8 +148,7 @@ export default function App() {
     levelId: LevelId,
     payload: { name: string; description: string }
   ) {
-    if (!token) return;
-    const updated = await updateLevelInfo(token, levelId, payload);
+    const updated = await updateLevelInfo(levelId, payload);
     setLevels((prev) => prev.map((l) => (l.id === levelId ? updated : l)));
     showToast('Descrição do nível atualizada.');
   }
@@ -198,38 +156,13 @@ export default function App() {
   async function handleSaveIntegrationConfig(
     config: Omit<IntegrationConfig, 'publicApiKey'>
   ) {
-    if (!token) return;
-    const updated = await saveIntegrationConfig(token, config);
+    const updated = await saveIntegrationConfig(config);
     setIntegration(updated);
   }
 
   async function handleRegenerateKey() {
-    if (!token) return;
-    const updated = await regeneratePublicApiKey(token);
+    const updated = await regeneratePublicApiKey();
     setIntegration(updated);
-  }
-
-  async function handleChangePin(currentPin: string, newPin: string) {
-    if (!token) return;
-    await changeTeacherPin(token, currentPin, newPin);
-  }
-
-  if (!authStatus) {
-    return (
-      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-6">
-        <p className="text-sm text-slate-600">Carregando portal...</p>
-      </div>
-    );
-  }
-
-  if (!token) {
-    return (
-      <PinLockScreen
-        authStatus={authStatus}
-        onAuthenticated={(newToken) => setToken(newToken)}
-        onStatusRefresh={loadAuthStatus}
-      />
-    );
   }
 
   function handleSelectTab(tab: WorkspaceTab) {
@@ -246,7 +179,6 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         onNewLesson={() => handleStartNewLesson()}
-        onLockSession={handleLockSession}
       />
 
       {toast && (
@@ -268,7 +200,7 @@ export default function App() {
             <p className="text-sm text-red-700">{loadError}</p>
             <button
               type="button"
-              onClick={() => loadWorkspaceData(token)}
+              onClick={loadWorkspaceData}
               className="min-h-[44px] rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800"
             >
               Tentar Novamente
@@ -285,11 +217,9 @@ export default function App() {
             onTogglePublish={handleTogglePublish}
             onDeleteLesson={handleDeleteLesson}
             onSaveLevel={handleSaveLevel}
-            onLockSession={handleLockSession}
           />
         ) : activeTab === 'editor' ? (
           <LessonEditor
-            authToken={token}
             levels={levels}
             existingLesson={editingLesson}
             defaultLevelId={editorDefaultLevel}
@@ -306,10 +236,8 @@ export default function App() {
           integration && (
             <ApiIntegrationPanel
               integration={integration}
-              authSource={authSource}
               onSaveConfig={handleSaveIntegrationConfig}
               onRegenerateKey={handleRegenerateKey}
-              onChangePin={handleChangePin}
             />
           )
         )}
